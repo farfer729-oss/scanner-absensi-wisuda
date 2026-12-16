@@ -1,1 +1,301 @@
 
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Event Check-In</title>
+
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 22px 14px;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      background: #f3f5f8;
+      color: #172033;
+      font-family: Arial, sans-serif;
+    }
+
+    .app { width: 100%; max-width: 480px; }
+
+    .head {
+      text-align: center;
+      margin: 8px 0 20px;
+    }
+
+    .head h1 {
+      font-size: 22px;
+      margin: 0 0 7px;
+    }
+
+    .head p {
+      font-size: 12px;
+      color: #687386;
+      letter-spacing: 1px;
+    }
+
+    .panel {
+      background: white;
+      padding: 16px;
+      border-radius: 18px;
+      box-shadow: 0 8px 28px #1a2b4512;
+    }
+
+    .hint {
+      text-align: center;
+      font-size: 14px;
+      color: #455166;
+      margin-bottom: 16px;
+    }
+
+    button {
+      border: 0;
+      border-radius: 9px;
+      background: #172b4d;
+      color: white;
+      padding: 13px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+
+    button:disabled { opacity: .6; }
+
+    #startCamera { width: 100%; margin-bottom: 12px; }
+
+    #reader {
+      width: 100%;
+      overflow: hidden;
+      border-radius: 12px;
+    }
+
+    #reader video {
+      object-fit: cover;
+      border-radius: 12px;
+    }
+
+    .result {
+      display: none;
+      margin-top: 14px;
+      padding: 15px;
+      border-radius: 12px;
+      text-align: center;
+      overflow-wrap: anywhere;
+    }
+
+    .result strong {
+      display: block;
+      margin-bottom: 6px;
+    }
+
+    .success { background: #e8f7ee; color: #176b39; }
+    .duplicate { background: #fff4dc; color: #805600; }
+    .invalid, .error { background: #fdecec; color: #a12626; }
+
+    .manual {
+      display: flex;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .manual input {
+      min-width: 0;
+      flex: 1;
+      padding: 11px;
+      border: 1px solid #d7dce5;
+      border-radius: 9px;
+    }
+
+    .manual button { padding: 0 14px; }
+
+    .foot {
+      text-align: center;
+      color: #7b8494;
+      font-size: 11px;
+      margin-top: 14px;
+    }
+  </style>
+</head>
+
+<body>
+<main class="app">
+
+  <header class="head">
+    <h1>EVENT CHECK-IN</h1>
+    <p>WISUDA MODEL &amp; ACTING FASHION SHOW</p>
+  </header>
+
+  <section class="panel">
+
+    <p class="hint">
+      Tekan tombol untuk mengaktifkan kamera,
+      lalu arahkan ke QR Code undangan.
+    </p>
+
+    <button id="startCamera" onclick="startCamera()">
+      AKTIFKAN KAMERA
+    </button>
+
+    <div id="reader"></div>
+
+    <div id="result" class="result"></div>
+
+    <div class="manual">
+      <input id="manualId" placeholder="Masukkan ID barcode manual">
+      <button onclick="manualCheck()">Periksa</button>
+    </div>
+
+  </section>
+
+  <p class="foot">
+    Pastikan koneksi internet dan izin kamera aktif.
+  </p>
+
+</main>
+
+<script>
+  const API_URL = "https://script.google.com/macros/s/AKfycbwfSgiKzAVblyvPiKoBGfF3SM3q39MCM-GF_MOJpmno0-V9_nNBqPmIBEJtk_uLAha4ew/exec";
+
+  let scanner = null;
+  let cameraStarted = false;
+  let busy = false;
+
+  const resultBox = document.getElementById("result");
+  const cameraButton = document.getElementById("startCamera");
+
+  function showResult(data) {
+    resultBox.className = "result";
+
+    if (data.status === "SUCCESS") {
+      resultBox.classList.add("success");
+    } else if (data.status === "DUPLICATE") {
+      resultBox.classList.add("duplicate");
+    } else {
+      resultBox.classList.add(
+        data.status === "ERROR" ? "error" : "invalid"
+      );
+    }
+
+    const title = document.createElement("strong");
+    title.textContent = data.name || data.message || "Tidak diketahui";
+
+    const detail = document.createElement("span");
+    detail.textContent = data.name ? (data.message || "") : "";
+
+    resultBox.replaceChildren(title, detail);
+    resultBox.style.display = "block";
+
+    if (navigator.vibrate) {
+      navigator.vibrate(
+        data.status === "SUCCESS" ? 120 : [80, 60, 80]
+      );
+    }
+  }
+
+  function submitCode(code) {
+    if (busy) return;
+
+    busy = true;
+
+    const callbackName =
+      "qrCallback_" + Date.now() + "_" +
+      Math.floor(Math.random() * 100000);
+
+    const script = document.createElement("script");
+    const timeout = setTimeout(() => {
+      cleanup();
+      showResult({
+        status: "ERROR",
+        message: "Server tidak merespons. Periksa koneksi internet."
+      });
+    }, 15000);
+
+    function cleanup() {
+      clearTimeout(timeout);
+      delete window[callbackName];
+      script.remove();
+      busy = false;
+    }
+
+    window[callbackName] = function(data) {
+      cleanup();
+      showResult(data);
+    };
+
+    script.onerror = function() {
+      cleanup();
+      showResult({
+        status: "ERROR",
+        message: "Gagal terhubung ke server absensi."
+      });
+    };
+
+    const params = new URLSearchParams({
+      action: "checkIn",
+      id: code,
+      callback: callbackName
+    });
+
+    script.src = API_URL + "?" + params.toString();
+    document.body.appendChild(script);
+  }
+
+  function onScanSuccess(decodedText) {
+    if (!busy) submitCode(decodedText);
+  }
+
+  function manualCheck() {
+    const value = document.getElementById("manualId").value.trim();
+    if (value) submitCode(value);
+  }
+
+  async function startCamera() {
+    if (cameraStarted) return;
+
+    if (!window.Html5Qrcode) {
+      showResult({
+        status: "ERROR",
+        message: "Modul scanner gagal dimuat. Periksa internet."
+      });
+      return;
+    }
+
+    cameraButton.disabled = true;
+    cameraButton.textContent = "MEMBUKA KAMERA...";
+
+    try {
+      scanner = new Html5Qrcode("reader");
+
+      await scanner.start(
+        { facingMode: "environment" },
+        {
+          fps: 10,
+          qrbox: { width: 230, height: 230 }
+        },
+        onScanSuccess
+      );
+
+      cameraStarted = true;
+      cameraButton.textContent = "KAMERA AKTIF";
+
+    } catch (err) {
+      cameraButton.disabled = false;
+      cameraButton.textContent = "COBA AKTIFKAN KAMERA LAGI";
+
+      showResult({
+        status: "ERROR",
+        message: "Kamera gagal dibuka: " +
+          (err.name || "Unknown") + " - " +
+          (err.message || String(err))
+      });
+    }
+  }
+</script>
+
+</body>
+</html>

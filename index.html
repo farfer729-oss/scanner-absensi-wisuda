@@ -54,6 +54,42 @@
       margin-bottom: 16px;
     }
 
+    .usb-section {
+      background: #f1f5fa;
+      border: 1px solid #dce3ed;
+      padding: 13px;
+      border-radius: 12px;
+      margin-bottom: 14px;
+    }
+
+    .usb-section label {
+      display: block;
+      font-size: 13px;
+      font-weight: bold;
+      margin-bottom: 8px;
+    }
+
+    #usbInput {
+      width: 100%;
+      padding: 13px;
+      border: 2px solid #172b4d;
+      border-radius: 9px;
+      font-size: 14px;
+      outline: none;
+    }
+
+    #usbInput:focus {
+      border-color: #2875d0;
+      box-shadow: 0 0 0 3px #2875d022;
+    }
+
+    .usb-status {
+      font-size: 11px;
+      color: #687386;
+      margin-top: 8px;
+      text-align: center;
+    }
+
     button {
       border: 0;
       border-radius: 9px;
@@ -132,9 +168,25 @@
 
   <section class="panel">
 
+    <div class="usb-section">
+      <label for="usbInput">SCANNER USB</label>
+
+      <input
+        id="usbInput"
+        type="text"
+        placeholder="Klik di sini, lalu scan QR tiket..."
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+      >
+
+      <div class="usb-status" id="usbStatus">
+        Siap menerima pemindaian scanner USB
+      </div>
+    </div>
+
     <p class="hint">
-      Tekan tombol untuk mengaktifkan kamera,
-      lalu arahkan ke QR Code undangan.
+      Atau gunakan kamera untuk memindai QR Code undangan.
     </p>
 
     <button id="startCamera" onclick="startCamera()">
@@ -153,7 +205,7 @@
   </section>
 
   <p class="foot">
-    Pastikan koneksi internet dan izin kamera aktif.
+    Pastikan koneksi internet aktif selama proses absensi.
   </p>
 
 </main>
@@ -163,10 +215,15 @@
 
   let scanner = null;
   let cameraStarted = false;
-  let busy = false;
+
+  // Antrean untuk mencegah scan terlewat
+  const scanQueue = [];
+  let processing = false;
 
   const resultBox = document.getElementById("result");
   const cameraButton = document.getElementById("startCamera");
+  const usbInput = document.getElementById("usbInput");
+  const usbStatus = document.getElementById("usbStatus");
 
   function showResult(data) {
     resultBox.className = "result";
@@ -197,39 +254,76 @@
     }
   }
 
+  // Memasukkan ID ke antrean
   function submitCode(code) {
-    if (busy) return;
+    code = String(code || "").trim();
 
-    busy = true;
+    if (!code) return;
+
+    scanQueue.push(code);
+    updateUSBStatus();
+
+    processQueue();
+  }
+
+  function updateUSBStatus() {
+    if (processing || scanQueue.length > 0) {
+      usbStatus.textContent =
+        "Memproses antrean: " + scanQueue.length + " scan menunggu";
+    } else {
+      usbStatus.textContent = "Siap menerima pemindaian scanner USB";
+    }
+  }
+
+  // Memproses satu ID pada satu waktu
+  function processQueue() {
+    if (processing || scanQueue.length === 0) {
+      updateUSBStatus();
+      return;
+    }
+
+    processing = true;
+
+    const code = scanQueue.shift();
+    updateUSBStatus();
 
     const callbackName =
       "qrCallback_" + Date.now() + "_" +
       Math.floor(Math.random() * 100000);
 
     const script = document.createElement("script");
+    let finished = false;
+
     const timeout = setTimeout(() => {
-      cleanup();
-      showResult({
+      finish({
         status: "ERROR",
         message: "Server tidak merespons. Periksa koneksi internet."
       });
     }, 15000);
 
-    function cleanup() {
+    function finish(data) {
+      if (finished) return;
+      finished = true;
+
       clearTimeout(timeout);
       delete window[callbackName];
       script.remove();
-      busy = false;
+
+      showResult(data);
+
+      processing = false;
+      updateUSBStatus();
+
+      // Lanjutkan scan berikutnya
+      setTimeout(processQueue, 250);
     }
 
     window[callbackName] = function(data) {
-      cleanup();
-      showResult(data);
+      finish(data);
     };
 
     script.onerror = function() {
-      cleanup();
-      showResult({
+      finish({
         status: "ERROR",
         message: "Gagal terhubung ke server absensi."
       });
@@ -245,13 +339,34 @@
     document.body.appendChild(script);
   }
 
-  function onScanSuccess(decodedText) {
-    if (!busy) submitCode(decodedText);
-  }
+  // Input scanner USB: Enter otomatis mengirim ID
+  usbInput.addEventListener("keydown", function(event) {
+    if (event.key === "Enter") {
+      event.preventDefault();
 
-  function manualCheck() {
-    const value = document.getElementById("manualId").value.trim();
-    if (value) submitCode(value);
+      const code = usbInput.value.trim();
+      usbInput.value = "";
+
+      if (code) {
+        submitCode(code);
+      }
+    }
+  });
+
+  // Klik area kosong untuk mengembalikan fokus scanner USB
+  document.addEventListener("click", function(event) {
+    if (
+      event.target !== usbInput &&
+      event.target.id !== "manualId" &&
+      event.target.tagName !== "BUTTON"
+    ) {
+      usbInput.focus();
+    }
+  });
+
+  // Kamera
+  function onScanSuccess(decodedText) {
+    submitCode(decodedText);
   }
 
   async function startCamera() {
@@ -295,6 +410,23 @@
       });
     }
   }
+
+  // Pemeriksaan manual
+  function manualCheck() {
+    const input = document.getElementById("manualId");
+    const value = input.value.trim();
+
+    if (value) {
+      submitCode(value);
+      input.value = "";
+      usbInput.focus();
+    }
+  }
+
+  // Fokus awal ke input scanner
+  window.addEventListener("load", function() {
+    usbInput.focus();
+  });
 </script>
 
 </body>
